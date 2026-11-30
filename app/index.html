@@ -184,6 +184,7 @@ p { margin: 0; }
 .switch[aria-checked="true"] .knob::after { transform: translateX(20px); }
 .stepper { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border-radius: 999px; padding: 3px; }
 .stepper button { width: 34px; height: 34px; border-radius: 99px; font-size: 20px; font-weight: 700; color: var(--fg); }
+.stepper button:disabled { opacity: .3; }
 .stepper span { min-width: 22px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
 .bell-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .bell { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 8px 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--surface); }
@@ -711,6 +712,7 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
               const units = s.kind === 'CIRCUIT' ? (rounds != null ? rounds : (f > 0 ? 1 : 0)) : 1.0;
               let a = acc.get(it.exId);
               if (!a) { a = { kg: kgOverride[it.exId] != null ? kgOverride[it.exId] : it.kg, pres: 0, done: 0, best: 0, bells: isDouble(ex) ? 2 : 1, efforts: [], counted: null, speeds: [] }; acc.set(it.exId, a); }
+              if (f > 0 && kgOverride[it.exId] == null && it.kg != null) a.kg = it.kg; // a mid-workout weight change: record the bell of the last set done
               const pres = perUnit * Math.max(units, s.kind === 'CIRCUIT' ? 0.0 : 1.0);
               a.pres += s.kind === 'CIRCUIT' ? pres : perUnit;
               const c = (s.kind === 'WORK' && s.items.length === 1) ? (counted[idx] || null) : null;
@@ -7190,6 +7192,14 @@ three/build/three.module.js:
       return null;
     },
   };
+  /** Weight control in the player: − and + step through the bells you own for this exercise; the change holds from this set on. */
+  function kgStepper(exId, kg) {
+    const ex = KW.get(exId), loads = KW.Equip.loads(S.equipment, KW.needsBells(ex));
+    const dn = KW.WE.stepDown(kg, loads), up = KW.WE.stepUp(kg, loads);
+    const b = (to, sign, label) => '<button data-act="p-kg" data-ex="' + exId + '" data-v="' + (to == null ? '' : to) + '" aria-label="' + label + '"' + (to == null ? ' disabled' : '') + '>' + sign + '</button>';
+    return '<div class="row" style="margin-top:6px;gap:10px;align-items:center"><span class="small muted" style="font-weight:700">Weight</span><div class="stepper kg-step" role="group" aria-label="Weight for ' + esc(ex.name) + '">' +
+      b(dn, '−', 'Lighter bell') + '<span class="kg" style="min-width:76px">' + W(kg) + '</span>' + b(up, '+', 'Heavier bell') + '</div></div>';
+  }
   function withKg(plan, exId, after, kg) {
     let i = 0;
     return Object.assign({}, plan, { blocks: plan.blocks.map((b) => Object.assign({}, b, { segments: b.segments.map((s) => { const idx = i++; return idx <= after ? s : Object.assign({}, s, { items: s.items.map((it) => (it.exId === exId ? Object.assign({}, it, { kg }) : it)) }); }) })) });
@@ -7717,7 +7727,7 @@ three/build/three.module.js:
     if (sg.kind === 'WORK') {
       if (sg.items.length === 1) {
         const it = sg.items[0], ex = KW.get(it.exId), kg = Player.kgOf(it);
-        info += '<div class="p-ex">' + esc(ex.name) + '</div><div class="p-dose">' + esc(doseText(it, ex)) + (kg != null ? ' <span class="kg" style="font-size:20px">· ' + W(kg) + '</span>' : '') + '</div>';
+        info += '<div class="p-ex">' + esc(ex.name) + '</div><div class="p-dose">' + esc(doseText(it, ex)) + '</div>' + (kg != null ? kgStepper(it.exId, kg) : '');
         const note = it.note || sg.cue; if (note) info += '<p class="p-note">' + esc(note) + '</p>';
       } else info += itemList(sg.items);
     } else if (sg.kind === 'CIRCUIT') {
@@ -7727,7 +7737,7 @@ three/build/three.module.js:
       const next = segs.slice(u.index + 1).find((s) => s.kind === 'WORK' || s.kind === 'CIRCUIT');
       if (next) {
         info += '<span class="eyebrow" style="margin-top:2px">Up next</span>';
-        if (next.items.length === 1) { const n = next.items[0], nex = KW.get(n.exId); info += '<div class="p-ex" style="font-size:21px">' + esc(nex.name) + '</div><div class="small" style="font-weight:700;color:var(--work)">' + esc(doseText(n, nex)) + (n.kg != null ? ' · ' + W(Player.kgOf(n)) : '') + '</div><p class="p-note small">' + esc(nex.cues[0]) + '</p>'; }
+        if (next.items.length === 1) { const n = next.items[0], nex = KW.get(n.exId); info += '<div class="p-ex" style="font-size:21px">' + esc(nex.name) + '</div><div class="small" style="font-weight:700;color:var(--work)">' + esc(doseText(n, nex)) + '</div>' + (n.kg != null ? kgStepper(n.exId, Player.kgOf(n)) : '') + '<p class="p-note small">' + esc(nex.cues[0]) + '</p>'; }
         else info += itemList(next.items);
       }
       // rate the set just finished
@@ -8354,7 +8364,11 @@ three/build/three.module.js:
       case 'p-easier': { const m = Actions.easier(v); renderPlayerView(true); toast(m); break; }
       case 'p-swap': { const was = Player.u.running; Player.pause(); ui.sheet = { type: 'swap', id: v, inSession: true, wasRunning: was }; renderSheet(); break; }
       case 'p-rate': { const adv = Actions.rateSet(+el.dataset.i, el.dataset.ex, +v); ui.advice = adv ? Object.assign({ idx: +el.dataset.i }, adv) : null; renderPlayerView(true); break; }
-      case 'p-up': { const u = Player.u; u.plan = withKg(u.plan, el.dataset.ex, u.index - 1, +v); ui.advice = null; Player.persist(); renderPlayerView(true); toast('Next sets: ' + W(+v)); break; }
+      case 'p-kg': { // from this set on, like the Android app; an earlier "Too hard" override is folded into the plan first
+        if (v === '' || v == null) break; const u = Player.u, kg = +v, id = el.dataset.ex;
+        if (u.kgOverride[id] != null) { u.plan = withKg(u.plan, id, -1, u.kgOverride[id]); delete u.kgOverride[id]; }
+        u.plan = withKg(u.plan, id, u.index - 1, kg); ui.advice = null; Player.persist(); renderPlayerView(true); toast('Weight: ' + W(kg) + ' from this set on'); break; }
+      case 'p-up': { const u = Player.u; u.plan = withKg(u.plan, el.dataset.ex, u.index - 1, +v); if (u.kgOverride[el.dataset.ex] != null) u.kgOverride[el.dataset.ex] = +v; ui.advice = null; Player.persist(); renderPlayerView(true); toast('Next sets: ' + W(+v)); break; }
       // summary
       case 'sum-comp': ui.summary.fb[arg].completion = +v; rerenderSummary(); break;
       case 'sum-rpe': ui.summary.fb[arg].rpe = +v; rerenderSummary(); break;

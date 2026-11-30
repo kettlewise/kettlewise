@@ -255,6 +255,9 @@ ol.steps li::marker { font-weight: 800; color: var(--fg-3); }
 .p-note { color: var(--fg-2); font-size: 15px; max-width: 34ch; }
 .p-items { width: 100%; display: flex; flex-direction: column; gap: 2px; text-align: left; }
 .p-items .row { padding: 7px 4px; border-bottom: 1px solid var(--line-2); }
+.p-items .p-move { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; color: inherit; background: none; border-radius: 10px; border: 0; border-bottom: 1px solid var(--line-2); min-height: 44px; }
+.p-items .p-move.on { background: color-mix(in srgb, var(--work) 16%, transparent); box-shadow: inset 3px 0 0 var(--work); }
+.p-items .p-move[aria-pressed="true"] .grow::after { content: " \00b7 held"; font-weight: 600; color: var(--work); }
 .p-ctrl { display: flex; align-items: center; justify-content: space-evenly; padding: 8px 0 6px; }
 .p-ctrl .side { width: 58px; height: 58px; border-radius: 99px; background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center; }
 .p-ctrl .side svg { width: 28px; height: 28px; }
@@ -7707,15 +7710,16 @@ three/build/three.module.js:
     const segs = Player.segs(); const sg = segs[u.index]; const plan = u.plan;
     const color = kindColor(sg, plan);
     const focusItem = sg.kind === 'WORK' || sg.kind === 'CIRCUIT' ? sg.items[0] : (segs.slice(u.index + 1).find((s) => s.kind === 'WORK' || s.kind === 'CIRCUIT') || { items: [] }).items[0];
-    const focusId = focusItem ? focusItem.exId : null;
-    const key = u.index + '|' + u.running + '|' + focusId + '|' + JSON.stringify(u.setRpe) + '|' + (u.circuitRounds[u.index] || 0) + '|' + JSON.stringify(u.kgOverride) + '|' + S.settings.voice;
+    const multi = Moves.of(segs, u.index);
+    const focusId = multi ? Moves.shown(multi, sg, u) : focusItem ? focusItem.exId : null;
+    const key = u.index + '|' + u.running + '|' + focusId + '|' + (ui.pin || '') + '|' + JSON.stringify(u.setRpe) + '|' + (u.circuitRounds[u.index] || 0) + '|' + JSON.stringify(u.kgOverride) + '|' + S.settings.voice;
     const secs = Math.floor((u.remainingMs + 999) / 1000);
     const left = u.remainingMs + segs.slice(u.index + 1).reduce((a, s) => a + s.seconds * 1000, 0);
     const pct = Math.max(0, Math.min(100, (1 - u.remainingMs / Math.max(1, sg.seconds * 1000)) * 100));
     if (!full && key === lastPlayerKey && $('#p-timer')) {
       $('#p-timer').textContent = fmtTime(secs); $('#p-left').textContent = fmtTime(left / 1000) + ' left';
       $('#p-bar').style.width = pct + '%';
-      const f = Views.figs[0]; if (f && sg.kind === 'WORK' && u.running) { const ph = Player.rhythmPhase(); f.set({ phase: ph }); }
+      const f = Views.figs[0]; if (f && sg.kind === 'WORK' && u.running && !Moves.of(segs, u.index)) { const ph = Player.rhythmPhase(); f.set({ phase: ph }); }
       return;
     }
     lastPlayerKey = key;
@@ -7729,16 +7733,16 @@ three/build/three.module.js:
         const it = sg.items[0], ex = KW.get(it.exId), kg = Player.kgOf(it);
         info += '<div class="p-ex">' + esc(ex.name) + '</div><div class="p-dose">' + esc(doseText(it, ex)) + '</div>' + (kg != null ? kgStepper(it.exId, kg) : '');
         const note = it.note || sg.cue; if (note) info += '<p class="p-note">' + esc(note) + '</p>';
-      } else info += itemList(sg.items);
+      } else info += itemList(sg.items, focusId);
     } else if (sg.kind === 'CIRCUIT') {
-      info += itemList(sg.items) + (sg.cue ? '<p class="p-note small">' + esc(sg.cue) + '</p>' : '') +
+      info += itemList(sg.items, focusId) + (sg.cue ? '<p class="p-note small">' + esc(sg.cue) + '</p>' : '') +
         '<div class="row" style="margin-top:4px"><button class="btn outline small" data-act="p-round" data-v="-1">−1</button><b class="num" style="font-size:20px;min-width:96px">Rounds: ' + (u.circuitRounds[u.index] || 0) + '</b><button class="btn primary small" data-act="p-round" data-v="1">+1 round</button></div>';
     } else {
       const next = segs.slice(u.index + 1).find((s) => s.kind === 'WORK' || s.kind === 'CIRCUIT');
       if (next) {
         info += '<span class="eyebrow" style="margin-top:2px">Up next</span>';
         if (next.items.length === 1) { const n = next.items[0], nex = KW.get(n.exId); info += '<div class="p-ex" style="font-size:21px">' + esc(nex.name) + '</div><div class="small" style="font-weight:700;color:var(--work)">' + esc(doseText(n, nex)) + '</div>' + (n.kg != null ? kgStepper(n.exId, Player.kgOf(n)) : '') + '<p class="p-note small">' + esc(nex.cues[0]) + '</p>'; }
-        else info += itemList(next.items);
+        else info += itemList(next.items, multi && multi.preview ? focusId : null);
       }
       // rate the set just finished
       let prevIdx = -1; for (let i = u.index - 1; i >= 0; i--) { const s = segs[i]; if (s.kind === 'WORK' && s.items.length === 1) { prevIdx = i; break; } }
@@ -7767,12 +7771,43 @@ three/build/three.module.js:
     app().innerHTML = html;
     const cv = $('#p-canvas');
     if (cv && focusId) {
-      const synced = u.running && sg.kind === 'WORK' ? Player.rhythmPhase() : null;
+      const synced = u.running && sg.kind === 'WORK' && !multi ? Player.rhythmPhase() : null;
       Views.mount(cv, focusId, { playing: u.running || sg.kind !== 'WORK', phase: synced, trace: true });
     }
   }
-  function itemList(items) {
-    return '<div class="p-items">' + items.map((it) => { const ex = KW.get(it.exId); const kg = Player.u ? Player.kgOf(it) : it.kg; return '<div class="row"><span class="grow" style="font-weight:700">' + esc(ex.name) + '</span><span class="small muted">' + esc(doseText(it, ex) || (it.note || '')) + '</span>' + (kg != null ? '<span class="kg small">' + KW.UnitFmt.short(kg, units()) + '</span>' : '') + '</div>'; }).join('') + '</div>';
+  /** Blocks with several moves (complex, AMRAP, ladder, chipper): the animation rotates through them, timed by each move's reps,
+   *  and previews them all during the set-up and rest before. Tapping a move holds its animation; tapping it again resumes. */
+  const Moves = {
+    PREVIEW_MS: 6000,
+    of(segs, i) {
+      const sg = segs[i];
+      if ((sg.kind === 'WORK' || sg.kind === 'CIRCUIT') && sg.items.length > 1) return { items: sg.items, preview: false };
+      if (sg.kind === 'REST' || sg.kind === 'TRANSITION') {
+        const nx = segs.slice(i + 1).find((s) => s.kind === 'WORK' || s.kind === 'CIRCUIT');
+        if (nx && nx.items.length > 1) return { items: nx.items, preview: true };
+      }
+      return null;
+    },
+    ms(it) {
+      const ex = KW.get(it.exId);
+      const t = it.reps != null ? it.reps * (it.perSide ? 2 : 1) * ex.repSeconds : (it.seconds || 20);
+      return Math.max(6000, t * 1000);
+    },
+    shown(m, sg, u) {
+      const ids = m.items.map((it) => it.exId);
+      if (ui.pin && ids.includes(ui.pin)) return ui.pin;
+      const durs = m.items.map((it) => (m.preview ? Moves.PREVIEW_MS : Moves.ms(it)));
+      const total = durs.reduce((a, b) => a + b, 0);
+      let t = Math.max(0, sg.seconds * 1000 - u.remainingMs) % total;
+      for (let k = 0; k < ids.length; k++) { if (t < durs[k]) return ids[k]; t -= durs[k]; }
+      return ids[0];
+    },
+  };
+  function itemList(items, shownId) {
+    const tap = shownId != null && items.length > 1;
+    const hint = tap ? '<p class="small muted" style="margin:2px 0 0">' + (ui.pin === shownId ? 'Holding this move. Tap it again to show them all in turn.' : 'Showing each move in turn. Tap a move to hold it.') + '</p>' : '';
+    return '<div class="p-items">' + items.map((it) => { const ex = KW.get(it.exId); const kg = Player.u ? Player.kgOf(it) : it.kg; const on = tap && it.exId === shownId;
+      return (tap ? '<button class="row p-move' + (on ? ' on' : '') + '" data-act="p-pin" data-v="' + it.exId + '" aria-pressed="' + (ui.pin === it.exId) + '" aria-current="' + (on ? 'true' : 'false') + '">' : '<div class="row">') + '<span class="grow" style="font-weight:700">' + esc(ex.name) + '</span><span class="small muted">' + esc(doseText(it, ex) || (it.note || '')) + '</span>' + (kg != null ? '<span class="kg small">' + KW.UnitFmt.short(kg, units()) + '</span>' : '') + (tap ? '</button>' : '</div>'); }).join('') + '</div>' + hint;
   }
 
   // ------------------------------------------------------------------ sheets
@@ -8364,6 +8399,7 @@ three/build/three.module.js:
       case 'p-easier': { const m = Actions.easier(v); renderPlayerView(true); toast(m); break; }
       case 'p-swap': { const was = Player.u.running; Player.pause(); ui.sheet = { type: 'swap', id: v, inSession: true, wasRunning: was }; renderSheet(); break; }
       case 'p-rate': { const adv = Actions.rateSet(+el.dataset.i, el.dataset.ex, +v); ui.advice = adv ? Object.assign({ idx: +el.dataset.i }, adv) : null; renderPlayerView(true); break; }
+      case 'p-pin': ui.pin = ui.pin === v ? null : v; renderPlayerView(true); break;
       case 'p-kg': { // from this set on, like the Android app; an earlier "Too hard" override is folded into the plan first
         if (v === '' || v == null) break; const u = Player.u, kg = +v, id = el.dataset.ex;
         if (u.kgOverride[id] != null) { u.plan = withKg(u.plan, id, -1, u.kgOverride[id]); delete u.kgOverride[id]; }

@@ -6527,7 +6527,7 @@ three/build/three.module.js:
 
   // ================================================================== accounts: Supabase email-code sign-in + cloud copy
   const Cloud = {
-    URL: 'https://ilmpvihhrmjnisejhazl.supabase.co', KEY: 'sb_publishable_4Ih_5h1uMpaAUuEObqpQeA_oiNQ0C-r', K: 'kettlewise.auth.v1', sess: null,
+    URL: 'https://sphinlkcklqfhlxhdbwi.supabase.co', KEY: 'sb_publishable_K1FW4ejWisxn7OaYXEHHLg_OJFdphHU', K: 'kettlewise.auth.v1', sess: null,
     read() { try { const j = localStorage.getItem(Cloud.K); Cloud.sess = j ? JSON.parse(j) : null; } catch (e) { Cloud.sess = null; } return Cloud.sess; },
     write(x) { Cloud.sess = x; try { if (x) localStorage.setItem(Cloud.K, JSON.stringify(x)); else localStorage.removeItem(Cloud.K); } catch (e) { /* blocked */ } },
     sessFrom(j) { return { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at || Math.floor(Date.now() / 1000) + (j.expires_in || 3600), user: { id: j.user.id, email: j.user.email } }; },
@@ -6536,6 +6536,20 @@ three/build/three.module.js:
       const h = Object.assign({ apikey: Cloud.KEY, Authorization: 'Bearer ' + (token || Cloud.KEY), 'Content-Type': 'application/json' }, o.headers || {});
       try { return await fetch(Cloud.URL + path, { method: o.method || 'GET', headers: h, body: o.body == null ? undefined : JSON.stringify(o.body) }); }
       catch (e) { throw { code: 'unavailable' }; }
+    },
+    // the email can carry a sign-in link instead of (or as well as) a code: the link lands back here with the session in the hash
+    async fromLink() {
+      const hs = location.hash || ''; if (!/access_token=|error_description=/.test(hs)) return null;
+      const q = new URLSearchParams(hs.slice(1));
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+      if (q.get('error_description')) return q.get('error_description').replace(/\+/g, ' ');
+      const at = q.get('access_token'); const rt = q.get('refresh_token'); if (!at || !rt) return null;
+      const r = await Cloud.raw('/auth/v1/user', {}, at);
+      if (!r.ok) return 'That sign-in link has expired. Request a new one.';
+      const u = await r.json();
+      Cloud.viaLink = true;
+      Cloud.write({ access_token: at, refresh_token: rt, expires_at: Number(q.get('expires_at')) || Math.floor(Date.now() / 1000) + (Number(q.get('expires_in')) || 3600), user: { id: u.id, email: u.email } });
+      return null;
     },
     async refresh() {
       const s0 = Cloud.sess; if (!s0) throw { code: 'revoked' };
@@ -6553,7 +6567,8 @@ three/build/three.module.js:
       try { return JSON.parse(txt); } catch (e) { return null; }
     },
     async sendCode(email) {
-      const r = await Cloud.raw('/auth/v1/otp', { method: 'POST', body: { email, create_user: true } });
+      const back = /^https?:$/.test(location.protocol) ? '?redirect_to=' + encodeURIComponent(location.origin + location.pathname) : '';
+      const r = await Cloud.raw('/auth/v1/otp' + back, { method: 'POST', body: { email, create_user: true } });
       if (r.ok) return;
       if (r.status === 429) throw new Error('Too many codes requested. Wait a few minutes and try again.');
       let m = ''; try { const j = await r.json(); m = j.msg || j.message || j.error_description || ''; } catch (e) { /* none */ }
@@ -6601,6 +6616,7 @@ three/build/three.module.js:
     },
     async connect() {
       if (!window.claude || !window.claude.use) {
+        try { Cloud.linkErr = await Cloud.fromLink(); } catch (e) { Cloud.linkErr = 'Could not finish signing in. Try again.'; }
         const cs = Cloud.read();
         if (cs && cs.user) { Store.db = Cloud.db(); Store.uid = cs.user.id; Store.base = 'data/users/' + cs.user.id; return 'cloud'; }
         return false;
@@ -7925,7 +7941,7 @@ three/build/three.module.js:
     let h = sheetTop(a.stage === 'code' ? 'Enter your code' : 'Sign in', 'Account');
     if (a.err) h += '<div class="card tint-warm small">' + esc(a.err) + '</div>';
     if (a.stage === 'code') {
-      h += '<p class="muted">We emailed a code to <b>' + esc(a.email) + '</b>. It expires in an hour.</p><div class="field"><label for="acct-code">Code</label><input class="input num" id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Code from the email"></div>' +
+      h += '<p class="muted">We emailed <b>' + esc(a.email) + '</b>. Tap the sign-in link in that email on this device, or type the code if it has one. It expires in an hour. Not there? Check your spam folder.</p><div class="field"><label for="acct-code">Code</label><input class="input num" id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Code from the email"></div>' +
         '<button class="btn primary big" data-act="acct-verify"' + (a.busy ? ' disabled' : '') + '>' + (a.busy ? 'Checking…' : 'Sign in') + '</button><button class="btn ghost full" data-act="acct-back">Use a different email</button>';
     } else {
       h += '<p class="muted">Enter your email. We send a one-time code, so there is no password to remember. New here? The same step creates your account.</p><div class="field"><label for="acct-email">Email</label><input class="input" id="acct-email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" value="' + esc(a.email) + '" placeholder="you@example.com"></div>' +
@@ -8435,6 +8451,7 @@ three/build/three.module.js:
     render();
     loadClips();
     const ok = await Store.connect();
+    if (Cloud.linkErr) setTimeout(() => toast(Cloud.linkErr), 600); else if (Cloud.viaLink && ok === 'cloud') setTimeout(() => toast('Signed in. Your training now syncs to your account.'), 600);
     if (ok) {
       ui.storage = ok === 'cloud' ? 'cloud' : 'db';
       try {

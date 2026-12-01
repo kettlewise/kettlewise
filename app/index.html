@@ -898,6 +898,38 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
   const DUPLICATES_GYM = ['upper_builder_6', 'arm_sculptor_4', 'shoulder_builder_6'];
   const headline = (p) => [].concat(...p.weekPlans.map((w) => [].concat(...w.days.map((d) => [].concat(...d.blocks.map((b) => b.moves.map((m) => m[0])))))));
 
+
+  // Add-on finishers (mirrors Finishers.kt): Move Better or Core & Abs as five minutes at the end of every session of
+  // another program, rotating through that program's days. On top of the session; not on Express days.
+  const Finishers = {
+    SECONDS: 300, MOVES: 3,
+    source: (f) => (f === 'MOBILITY' ? 'mobility_4' : 'core_abs_4'),
+    format: (f) => (f === 'MOBILITY' ? 'INTERVALS' : 'EMOM'),
+    offered: (f, programId) => programId != null && programId !== Finishers.source(f),
+    title: (f) => (f === 'MOBILITY' ? 'Finisher: Move Better' : 'Finisher: Core & Abs'),
+    description: (f) => (f === 'MOBILITY' ? 'Five minutes from Move Better: slow reps into the end ranges of your hips, shoulders and spine. Breathe and pause where it feels tight.'
+      : 'Five minutes from Core & Abs: trunk work on the minute. Ribs down, belly braced, clean reps.'),
+    days(f) {
+      const p = Programs.find(Finishers.source(f)); if (!p) return [];
+      const seen = new Set(); const out = [];
+      for (const w of p.weekPlans) if (!w.deload) for (const d of w.days) if (!seen.has(d.name)) { seen.add(d.name); out.push(d); }
+      return out;
+    },
+    moves(f, state, used, rotation, learned) {
+      const ds = Finishers.days(f); if (!ds.length) return [];
+      const fmt = Finishers.format(f); const out = [];
+      for (let k = 0; k < ds.length && out.length < Finishers.MOVES; k++) {
+        const d = ds[(rotation + k) % ds.length];
+        for (const b of d.blocks) for (const alts of b.moves) {
+          if (out.length >= Finishers.MOVES) break;
+          const ex = alts.map(find).filter(Boolean).find((e) => !used.has(e.id) && !out.some((o) => o.id === e.id) && Gen.formatOk(fmt, e) && Gen.eligible(e, state, learned));
+          if (ex) out.push(ex);
+        }
+      }
+      return out;
+    },
+  };
+
   // Keeping what earlier programs built (mirrors Keep.kt): once a week a programmed session ends with two hard sets of a
   // move for each area an earlier program trained in the last six months and the current one leaves out.
   const Keep = {
@@ -1101,7 +1133,9 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
       return Object.assign({}, state, { enrollment: null, blocks });
     },
     start(state, programId, emphasis, today) {
-      return Object.assign({}, Planner.close(state, today), { enrollment: { programId, startEpochDay: today, sessionsDone: 0, weekAdjust: 0, lastReviewDay: -1, sessionsAtReview: 0, emphasis: emphasis || null } });
+      // A chosen finisher carries over to the next program, unless that program is where the finisher comes from.
+      const fin = state.enrollment && state.enrollment.finisher && Finishers.offered(state.enrollment.finisher, programId) ? state.enrollment.finisher : null;
+      return Object.assign({}, Planner.close(state, today), { enrollment: { programId, startEpochDay: today, sessionsDone: 0, weekAdjust: 0, lastReviewDay: -1, sessionsAtReview: 0, emphasis: emphasis || null, finisher: fin } });
     },
     basis(state, today) { return (Planner.blockDone(state, today) ? Planner.report(state, today) : null) || (state.blocks && state.blocks.length ? state.blocks[state.blocks.length - 1] : null); },
     weakest(r) {
@@ -1611,6 +1645,8 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
       }
       for (const [e] of keepEx) used.add(e.id);
       let keepSec = 0;
+      const finisher = state.enrollment && state.enrollment.finisher && day && !custom && minutes !== SessionLength.EXPRESS && Finishers.offered(state.enrollment.finisher, program ? program[0].id : null) ? state.enrollment.finisher : null;
+      let finSec = 0;
 
       const score = (ex) => {
         let s = (ex.goalAffinity[goal] != null ? ex.goalAffinity[goal] : 1) * 2.0 + (p.secondaryGoal != null ? (ex.goalAffinity[p.secondaryGoal] != null ? ex.goalAffinity[p.secondaryGoal] : 1) : 0) * 0.5;
@@ -1714,6 +1750,15 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
         keepSec = blockSeconds(b); blocks.push(b);
         for (const [ex, from] of keepEx) { const pr = Programs.find(from); reasons.set(ex.id, Keep.note(pr ? pr.name : 'an earlier program') + (reasons.has(ex.id) ? ' ' + reasons.get(ex.id) : '')); }
       }
+      if (finisher) {
+        const fexs = Finishers.moves(finisher, state, used, state.enrollment.sessionsDone || 0, learned);
+        if (fexs.length) {
+          for (const e of fexs) used.add(e.id);
+          const b = Gen.buildBlock(Finishers.format(finisher), fexs, Finishers.SECONDS - 20, 20, state, finisher === 'MOBILITY' ? 'MOBILITY' : 'STRENGTH', deload ? 'EASY' : 'NORMAL', deload, 0, reasons);
+          finSec = blockSeconds(b);
+          blocks.push(Object.assign({}, b, { title: Finishers.title(finisher), description: Finishers.description(finisher) }));
+        }
+      }
       const firstId = blocks.length ? blockExIds(blocks[0])[0] : null;
       blocks.unshift(Gen.warmup(state, warmSec, rng, used, custom ? (custom.warm || []) : [], firstId ? find(firstId) : null, focus));
       blocks.push(Gen.cooldown(state, coolSec, focus, rng, custom ? (custom.cool || []) : []));
@@ -1722,7 +1767,7 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
       const focusName = focus === 'LOWER' ? 'Lower Body' : focus === 'UPPER_CORE' ? 'Upper & Core' : focus === 'CONDITIONING' ? 'Conditioning' : 'Full Body';
       const preset = D.presets.find((x) => x.id === opt.presetId);
       const title = (custom && custom.name) || (preset && preset.name) || (day && day.name) || (focusName + ' ' + FORMAT_NAME[shape[0]]);
-      const subtitle = trunc((warmSec + mainSec + coolSec + keepSec) / 60) + ' min - ' + shape.map((f) => FORMAT_NAME[f]).join(' + ') + ' - ' + ids.length + ' exercises' + (deload ? ' - deload' : '') + (!deload && ready.eased ? ' - easy day' : '');
+      const subtitle = trunc((warmSec + mainSec + coolSec + keepSec + finSec) / 60) + ' min - ' + shape.map((f) => FORMAT_NAME[f]).join(' + ') + ' - ' + ids.length + ' exercises' + (deload ? ' - deload' : '') + (!deload && ready.eased ? ' - easy day' : '');
       const seedLow = Number(BigInt.asIntN(64, BigInt(opt.seed)) & 0xffffffn);
       const plan = {
         id: 'p-' + today + '-' + seedLow, epochDay: today, minutes, title, subtitle, goal, focus, intensity, deload, blocks,
@@ -1730,7 +1775,7 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
         programWeek: state.enrollment ? Programs.weekNumber(state.enrollment, today) : null, presetId: opt.presetId,
         programDay: dayIndex != null ? dayIndex + 1 : null, customId: custom ? custom.id : null,
       };
-      if (planTotal(plan) !== warmSec + mainSec + coolSec + keepSec) throw new Error('Time budget mismatch: ' + planTotal(plan) + ' vs ' + (warmSec + mainSec + coolSec + keepSec));
+      if (planTotal(plan) !== warmSec + mainSec + coolSec + keepSec + finSec) throw new Error('Time budget mismatch: ' + planTotal(plan) + ' vs ' + (warmSec + mainSec + coolSec + keepSec + finSec));
       return plan;
     },
 
@@ -2136,7 +2181,7 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
   };
 
   const KW = {
-    init, find, get, needsBells, SessionLength, isDouble, XorWow, rnd, UnitFmt, Profile, Equip, Safety, WE, Ladder, SkillTracks, Planner, Coach, BellTests, AppState, Soreness, Pain, Backup, Guide, Effort, Insights, Programs, Gen, Recipes,
+    init, find, get, needsBells, SessionLength, isDouble, XorWow, rnd, UnitFmt, Profile, Equip, Safety, WE, Ladder, SkillTracks, Planner, Coach, BellTests, AppState, Soreness, Pain, Backup, Guide, Effort, Insights, Programs, Gen, Recipes, Finishers, Keep,
     PATTERNS: PATTERN_ORD, STANDARD_KG, STANDARD_LB, LB_PER_KG, planTotal, segmentsOf, mainIds, allIds, blockSeconds, blockExIds, f32,
     get LIB() { return LIB; }, get D() { return D; },
   };
@@ -7597,7 +7642,7 @@ three/build/three.module.js:
     for (const b of plan.blocks) {
       const ids = KW.blockExIds(b);
       const name = KW.Gen.formatName(b.format);
-      h += '<div class="block"><div class="rail" style="background:' + blockColor(b) + ';opacity:' + (b.format === 'WARMUP' || b.format === 'COOLDOWN' ? .45 : 1) + '"></div><div><div class="block-h"><b>' + esc(b.format === 'WARMUP' || b.format === 'COOLDOWN' ? name : (b.title.indexOf(':') > 0 ? name : b.title)) + '</b><span class="small muted num">' + fmtTime(KW.blockSeconds(b)) + '</span></div>' +
+      h += '<div class="block"><div class="rail" style="background:' + blockColor(b) + ';opacity:' + (b.format === 'WARMUP' || b.format === 'COOLDOWN' ? .45 : 1) + '"></div><div><div class="block-h"><b>' + esc(b.format === 'WARMUP' || b.format === 'COOLDOWN' ? name : b.title.indexOf('Finisher:') === 0 ? b.title : b.title.indexOf('Top-up') === 0 ? 'Top-up' : (b.title.indexOf(':') > 0 ? name : b.title)) + '</b><span class="small muted num">' + fmtTime(KW.blockSeconds(b)) + '</span></div>' +
         (b.format !== 'WARMUP' && b.format !== 'COOLDOWN' && b.description ? '<p class="small muted" style="margin:2px 0 4px">' + esc(b.description) + '</p>' : '');
       for (const id of ids) {
         const ex = KW.find(id); if (!ex) continue;
@@ -7663,6 +7708,8 @@ three/build/three.module.js:
         const total = p.weeks * p.daysPerWeek; const pct = Math.min(100, Math.round(e.sessionsDone / total * 100));
         h += '<section class="card tint-work stack"><div class="stack-s"><span class="eyebrow">Your program</span><h2 style="font-size:23px">' + esc(p.name) + '</h2><p class="small">Week <b class="num">' + wk + '</b> of ' + p.weeks + ' · <b class="num">' + e.sessionsDone + '</b> of ' + total + ' sessions</p></div>' +
           '<div class="bar"><i style="width:' + pct + '%;background:var(--work)"></i></div><p class="small">' + esc(wp.note) + '</p>' +
+          '<div class="stack-s"><b style="font-weight:650">Add-on finisher</b><span class="small muted">About five minutes on the end of every session, on top of the program. Not added on Express days.</span>' +
+          '<div class="hscroll">' + [['', 'None'], ['MOBILITY', 'Move Better'], ['CORE', 'Core & Abs']].filter(([f]) => !f || KW.Finishers.offered(f, p.id)).map(([f, l]) => chip('prog-fin', f, l, (e.finisher || '') === f)).join('') + '</div></div>' +
           '<div class="row"><button class="btn outline small" data-act="prog" data-v="' + p.id + '">Details</button><button class="btn ghost small" data-act="prog-leave">Leave program</button></div></section>';
       }
     } else h += '<p class="muted">A program sets the days, the moves and how they progress week by week. Without one, every session is built fresh from your goals.</p>';
@@ -8424,6 +8471,7 @@ three/build/three.module.js:
       }
       case 'sheet-close': if (ui.sheet && ui.sheet.inSession && Player.u && ui.sheet.wasRunning) Player.resume(); ui.sheet = null; Views.killFigs(); render(); break;
       case 'prog': ui.sheet = { type: 'prog', id: v }; renderSheet(); break;
+      case 'prog-fin': if (S.enrollment) { S.enrollment = Object.assign({}, S.enrollment, { finisher: v || null }); if (!(Player.u)) generate({ minutes: S.profile.preferredMinutes }); Store.saveAll(); render(); toast(v ? 'Finisher added to every session.' : 'Finisher removed.'); } break;
       case 'prog-join': { const ns = KW.Planner.start(S, v, el.dataset.e || emphasisFor(KW.Programs.find(v)), today()); S.enrollment = ns.enrollment; S.blocks = ns.blocks; } ui.sheet = null; generate({ minutes: S.profile.preferredMinutes }); Store.saveAll(); ui.tab = 'today'; render(); window.scrollTo(0, 0); toast('Program started. Today\'s session is day 1.'); break;
       case 'prog-leave': confirmDialog('Leave this program?', 'Your history stays. Sessions go back to being built from your goals.', 'Leave', () => { const ns = KW.Planner.close(S, today()); S.enrollment = null; S.blocks = ns.blocks; ui.sheet = null; generate({ minutes: S.profile.preferredMinutes }); Store.saveAll(); render(); }); break;
       case 'block-free': { const ns = KW.Planner.close(S, today()); S.enrollment = null; S.blocks = ns.blocks; generate({ minutes: S.profile.preferredMinutes }); Store.saveAll(); ui.tab = 'today'; render(); window.scrollTo(0, 0); toast('Training without a programme. Sessions follow a four-week wave.'); break; }

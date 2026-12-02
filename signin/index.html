@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Kettlewise sign-in</title>
+<link rel="icon" href="../img/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#C2410C">
+<style>
+  :root { --bg:#ffffff; --text:#1b1d22; --muted:#5b616e; --accent:#C2410C; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111317; --text:#eceef2; --muted:#a3a9b5; --accent:#ff7a3d; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:560px; margin:0 auto; padding:40px 20px 64px; }
+  header { display:flex; align-items:center; gap:10px; font-weight:800; font-size:20px; }
+  header img { width:36px; height:36px; border-radius:9px; }
+  h1 { font-size:30px; line-height:1.2; margin:32px 0 10px; }
+  p { margin:0 0 14px; }
+  .muted { color:var(--muted); font-size:15px; }
+  .btn { display:block; text-align:center; background:#C2410C; color:#fff; padding:16px 22px; border-radius:12px; text-decoration:none; font-weight:700; margin:18px 0 10px; font-size:18px; }
+  .btn.alt { background:transparent; color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+  .btn:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><img src="../img/icon-192.png" alt="" width="36" height="36">Kettlewise</header>
+
+<section id="ok" hidden>
+  <h1 data-t="title"></h1>
+  <p data-t="lead"></p>
+  <a class="btn" id="open" href="#" data-t="open"></a>
+  <p class="muted" data-t="nothing"></p>
+  <a class="btn alt" id="web" href="#" data-t="web"></a>
+  <p class="muted" data-t="webnote"></p>
+</section>
+
+<section id="bad" hidden>
+  <h1 data-t="badtitle"></h1>
+  <p id="badmsg"></p>
+  <p data-t="again"></p>
+</section>
+</main>
+<script>
+(function () {
+  var es = /^es\b/i.test(navigator.language || '');
+  var T = es ? {
+    title: 'Termina de iniciar sesión',
+    lead: 'Tu enlace es válido. Toca el botón para volver a la app Kettlewise y terminar de iniciar sesión.',
+    open: 'Abrir la app Kettlewise',
+    nothing: 'Si no pasa nada, abre este correo en el teléfono donde tienes instalada la app.',
+    web: 'Usar la versión web en este dispositivo',
+    webnote: 'Inicia sesión en la versión web con la misma cuenta. Sirve para el ordenador o el iPhone.',
+    badtitle: 'Este enlace ya no sirve',
+    again: 'Los enlaces de inicio de sesión solo funcionan una vez y caducan pronto. Pide uno nuevo desde la app.',
+    used: 'El enlace ya se usó o ha caducado.',
+    none: 'Este enlace no contiene los datos de inicio de sesión.'
+  } : {
+    title: 'Finish signing in',
+    lead: 'Your link is valid. Tap the button to go back to the Kettlewise app and finish signing in.',
+    open: 'Open the Kettlewise app',
+    nothing: 'If nothing happens, open this email on the phone that has the app installed.',
+    web: 'Use the web version on this device',
+    webnote: 'Signs in to the web version with the same account. Use it on a computer or an iPhone.',
+    badtitle: 'This link no longer works',
+    again: 'Sign-in links work once and expire soon. Ask for a new one from the app.',
+    used: 'The link was already used or has expired.',
+    none: 'This link does not carry the sign-in details.'
+  };
+  document.documentElement.lang = es ? 'es' : 'en';
+  document.title = es ? 'Inicio de sesión de Kettlewise' : 'Kettlewise sign-in';
+  Array.prototype.forEach.call(document.querySelectorAll('[data-t]'), function (el) { el.textContent = T[el.getAttribute('data-t')]; });
+
+  var raw = (location.hash || '').replace(/^#/, '') || (location.search || '').replace(/^\?/, '');
+  var q = new URLSearchParams(raw);
+  // Keep the tokens out of the address bar and history.
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+
+  if (q.get('error_description') || q.get('error') || !q.get('access_token') || !q.get('refresh_token')) {
+    document.getElementById('bad').hidden = false;
+    var d = q.get('error_description');
+    document.getElementById('badmsg').textContent = q.get('error_code') === 'otp_expired' || /expired|invalid/i.test(d || '') ? T.used : (d || T.none);
+    return;
+  }
+
+  var keep = new URLSearchParams();
+  ['access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'type'].forEach(function (k) { if (q.get(k)) keep.set(k, q.get(k)); });
+  var params = keep.toString();
+  var android = /Android/i.test(navigator.userAgent);
+  var appUrl = android
+    ? 'intent://auth?' + params + '#Intent;scheme=kettlewise;package=com.kettlewise.app;end'
+    : 'kettlewise://auth?' + params;
+
+  document.getElementById('open').href = appUrl;
+  document.getElementById('web').href = '../app/#' + params;
+  document.getElementById('ok').hidden = false;
+  // Android may block opening an app without a tap; the button above covers that.
+  if (android) { try { location.href = appUrl; } catch (e) {} }
+})();
+</script>
+</body>
+</html>

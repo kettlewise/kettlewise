@@ -6723,7 +6723,37 @@ three/build/three.module.js:
     const base = (r.updatedAt || 0) >= (l.updatedAt || 0) ? r : l, other = base === r ? l : r;
     const out = clone(base), seen = new Set((out.sessions || []).map((x) => x.id));
     out.sessions = (out.sessions || []).concat((other.sessions || []).filter((x) => !seen.has(x.id)));
-    return out;
+    out.sessions.sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+    // Earned in either app stays earned: badges (the earliest date wins) and skills.
+    out.badges = Object.assign({}, other.badges || {}, base.badges || {});
+    for (const [k, v] of Object.entries(other.badges || {})) if (out.badges[k] == null || v < out.badges[k]) out.badges[k] = v;
+    for (const k of ['learned', 'passedTracks', 'seen']) out[k] = Array.from(new Set([].concat(base[k] || [], other[k] || [])));
+    return reconcile(out);
+  }
+
+  // After the two apps' training is combined, count again over everything (mirrors Reconcile.kt): program position,
+  // skill passes and badges. Ten sessions split across the phone and the web earn "Ten Down" as surely as ten in one.
+  function reconcile(st) {
+    st.practiceTracks = st.practiceTracks || []; st.testOut = st.testOut || []; st.passedTracks = st.passedTracks || []; st.learned = st.learned || []; st.badges = st.badges || {};
+    const e = st.enrollment;
+    if (e) {
+      const done = (st.sessions || []).filter((x) => x.programId === e.programId && x.epochDay >= e.startEpochDay).length;
+      if (done > (e.sessionsDone || 0)) st.enrollment = Object.assign({}, e, { sessionsDone: done });
+    }
+    const passed = KW.SkillTracks.newlyPassed(st), ids = passed.map((x) => x.id);
+    if (ids.length) {
+      st.passedTracks = st.passedTracks.concat(ids);
+      for (const t of passed) if (t.skill && !st.learned.includes(t.skill)) st.learned.push(t.skill);
+    }
+    st.practiceTracks = st.practiceTracks.filter((x) => !st.passedTracks.includes(x)); st.testOut = st.testOut.filter((x) => !st.passedTracks.includes(x));
+    const badges = KW.Insights.newBadges(st);
+    for (const b of badges) st.badges[b.id] = Date.now();
+    if (badges.length || ids.length) {
+      st.updatedAt = Date.now();
+      const names = badges.map((b) => b.title).concat(passed.map((t) => t.title));
+      setTimeout(() => { try { toast('Earned with your training from both apps: ' + names.join(', ')); } catch (err) { /* page not ready */ } }, 800);
+    }
+    return st;
   }
 
   // ================================================================== storage: claude db (per person, private) + local cache

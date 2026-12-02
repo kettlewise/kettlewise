@@ -6718,8 +6718,15 @@ three/build/three.module.js:
     },
     db() { return { doc: (path) => Cloud.docRef(path.split('/').pop()) }; },
   };
+  // Session ids both sides had at the last sync: one the account no longer has was deleted in the other app.
+  const SYNCED = 'kettlewise.synced.v1';
   function mergeStates(l, r) {
-    if (!r) return l; if (!l || !l.onboarded) return r;
+    if (!r) return l;
+    let synced = null; try { synced = new Set(JSON.parse(localStorage.getItem(SYNCED) || 'null') || []); } catch (e) { synced = new Set(); }
+    const remember = (st) => { try { localStorage.setItem(SYNCED, JSON.stringify((st.sessions || []).map((x) => x.id))); } catch (e) { /* storage blocked */ } return st; };
+    if (!l || !l.onboarded) return remember(r);
+    const remoteIds = new Set((r.sessions || []).map((x) => x.id));
+    l = Object.assign({}, l, { sessions: (l.sessions || []).filter((x) => !(synced.has(x.id) && !remoteIds.has(x.id))) });
     const base = (r.updatedAt || 0) >= (l.updatedAt || 0) ? r : l, other = base === r ? l : r;
     const out = clone(base), seen = new Set((out.sessions || []).map((x) => x.id));
     out.sessions = (out.sessions || []).concat((other.sessions || []).filter((x) => !seen.has(x.id)));
@@ -6728,7 +6735,18 @@ three/build/three.module.js:
     out.badges = Object.assign({}, other.badges || {}, base.badges || {});
     for (const [k, v] of Object.entries(other.badges || {})) if (out.badges[k] == null || v < out.badges[k]) out.badges[k] = v;
     for (const k of ['learned', 'passedTracks', 'seen']) out[k] = Array.from(new Set([].concat(base[k] || [], other[k] || [])));
-    return reconcile(out);
+    // What the coaching adapts to is combined, not replaced (mirrors CloudMerge.kt): pain reports and filmed sets in
+    // full; bell tests, finished blocks, custom sessions and body logs by their identity; a deload from either app holds.
+    for (const k of ['pain', 'verified']) { const m = new Map(); for (const x of [].concat(base[k] || [], other[k] || [])) m.set(JSON.stringify(x), x); out[k] = [...m.values()]; }
+    for (const [k, key] of [['tests', ['testId', 'epochDay']], ['blocks', ['programId', 'startEpochDay']], ['customs', ['id']], ['body', ['epochDay']]]) {
+      const m = new Map(); const id = (x) => key.map((f) => x[f]).join('|');
+      for (const x of [].concat(base[k] || [], other[k] || [])) if (!m.has(id(x))) m.set(id(x), x);
+      out[k] = [...m.values()].sort((a, b) => (a[key[key.length - 1]] || 0) - (b[key[key.length - 1]] || 0));
+    }
+    out.deloadUntilDay = Math.max(base.deloadUntilDay == null ? -1 : base.deloadUntilDay, other.deloadUntilDay == null ? -1 : other.deloadUntilDay);
+    // Hard sessions split across the two apps trigger the deload one app alone would have.
+    try { if (KW.Insights.fatigued(out) && !KW.Insights.fatigued(base) && !KW.Insights.fatigued(other) && out.deloadUntilDay < today()) out.deloadUntilDay = today() + 6; } catch (e) { /* partial state */ }
+    return remember(reconcile(out));
   }
 
   // After the two apps' training is combined, count again over everything (mirrors Reconcile.kt): program position,
@@ -7171,7 +7189,24 @@ three/build/three.module.js:
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Player.u && Player.u.running) { Player.wake = null; Player.wakeLock(true); Player.tick(); }
     if (document.visibilityState === 'hidden' && Player.u && !Player.u.finished) Player.persist();
+    if (document.visibilityState === 'visible') pullAccount();
   });
+  setInterval(() => { if (document.visibilityState === 'visible') pullAccount(); }, 5 * 60 * 1000);
+
+  // Signed in, pick up what was done in the other app (the phone) and plan today's session again from everything.
+  let pulling = false, lastPull = 0;
+  async function pullAccount() {
+    if (pulling || ui.storage !== 'cloud' || !S || !S.onboarded || (Player.u && !Player.u.finished) || Date.now() - lastPull < 60000) return;
+    pulling = true; lastPull = Date.now();
+    try {
+      const remote = await Store.load();
+      if (remote) {
+        const before = JSON.stringify([S.sessions.length, S.updatedAt, S.badges, S.enrollment, S.deloadUntilDay]);
+        S = normalize(mergeStates(normalize(S), normalize(remote)));
+        if (JSON.stringify([S.sessions.length, S.updatedAt, S.badges, S.enrollment, S.deloadUntilDay]) !== before) { refreshPlan(); await Store.replaceAll(); render(); }
+      }
+    } catch (e) { /* offline: try again next time */ } finally { pulling = false; }
+  }
 
   // ================================================================== actions
   const Actions = {

@@ -6659,26 +6659,19 @@ three/build/three.module.js:
       try { return await fetch(Cloud.URL + path, { method: o.method || 'GET', headers: h, body: o.body == null ? undefined : JSON.stringify(o.body) }); }
       catch (e) { throw { code: 'unavailable' }; }
     },
-    // the email can carry a sign-in link instead of (or as well as) a code: the link lands back here with the session in the hash
-    async fromLink() {
-      const hs = location.hash || ''; if (!/access_token=|error_description=/.test(hs)) return null;
-      const q = new URLSearchParams(hs.slice(1));
-      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
-      if (q.get('error_description')) return q.get('error_description').replace(/\+/g, ' ');
-      const at = q.get('access_token'); const rt = q.get('refresh_token'); if (!at || !rt) return null;
-      const r = await Cloud.raw('/auth/v1/user', {}, at);
-      if (!r.ok) return 'That sign-in link has expired. Request a new one.';
-      const u = await r.json();
-      Cloud.viaLink = true;
-      Cloud.write({ access_token: at, refresh_token: rt, expires_at: Number(q.get('expires_at')) || Math.floor(Date.now() / 1000) + (Number(q.get('expires_in')) || 3600), user: { id: u.id, email: u.email } });
-      return null;
+    // Sign-in is by a typed code only. A link carrying tokens could sign this browser into someone else's account and
+    // upload this device's training to it, so tokens arriving in the address are ignored and wiped.
+    dropLinkTokens() {
+      if (/access_token=|refresh_token=/.test(location.hash || '')) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ } }
     },
     async refresh() {
       const s0 = Cloud.sess; if (!s0) throw { code: 'revoked' };
       const r = await Cloud.raw('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: s0.refresh_token } });
-      if (r.status >= 500) throw { code: 'unavailable' };
-      if (!r.ok) { Cloud.write(null); throw { code: 'revoked' }; }
-      Cloud.write(Cloud.sessFrom(await r.json()));
+      if (r.ok) { Cloud.write(Cloud.sessFrom(await r.json())); return; }
+      const body = await r.text().catch(() => '');
+      // only a refused refresh token ends the sign-in; rate limits and server trouble are retried later
+      if ([400, 401, 403].includes(r.status) && /refresh_token|invalid_grant|session_not_found|user_not_found|refresh token/i.test(body)) { Cloud.write(null); throw { code: 'revoked' }; }
+      throw { code: 'unavailable' };
     },
     async token() { if (!Cloud.sess) throw { code: 'revoked' }; if (Cloud.sess.expires_at - 60 < Date.now() / 1000) await Cloud.refresh(); return Cloud.sess.access_token; },
     async rest(path, o) {
@@ -6776,7 +6769,7 @@ three/build/three.module.js:
 
   // ================================================================== storage: claude db (per person, private) + local cache
   const Store = {
-    db: null, uid: null, base: null, timers: {}, busy: {}, again: {},
+    db: null, uid: null, base: null, timers: {}, busy: {}, again: {}, retries: {},
     LS: 'kettlewise.state.v1',
     readLocal() { try { const s = localStorage.getItem(Store.LS); return s ? JSON.parse(s) : null; } catch (e) { return null; } },
     writeLocal() { try { localStorage.setItem(Store.LS, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ } },
@@ -6786,7 +6779,7 @@ three/build/three.module.js:
     },
     async connect() {
       if (!window.claude || !window.claude.use) {
-        try { Cloud.linkErr = await Cloud.fromLink(); } catch (e) { Cloud.linkErr = 'Could not finish signing in. Try again.'; }
+        Cloud.dropLinkTokens();
         const cs = Cloud.read();
         if (cs && cs.user) { Store.db = Cloud.db(); Store.uid = cs.user.id; Store.base = 'data/users/' + cs.user.id; return 'cloud'; }
         return false;
@@ -6830,11 +6823,11 @@ three/build/three.module.js:
         if (which === 'core') await Store.ref('core').set(Store.core());
         else if (which === 'progress') await Store.ref('progress').set({ map: S.progress });
         else if (which === 'live') await Store.ref('live').set({ plan: S.plan, active: S.active });
-        ui.storageNote = null;
+        ui.storageNote = null; Store.retries[which] = 0;
       } catch (e) {
         if (e && e.code === 'quota_exceeded') ui.storageNote = 'Your training store is full. Export a backup in Settings.';
         else if (e && (e.code === 'revoked' || e.code === 'not_granted')) { Store.db = null; ui.storage = 'local'; if (e.code === 'revoked') ui.storageNote = 'You were signed out. Your training is still on this device; sign in again from Settings to keep syncing.'; }
-        else if (e && e.code === 'unavailable') setTimeout(() => Store.save(which, 0), 1500 + Math.random() * 1000);
+        else if (e && e.code === 'unavailable') { const n = (Store.retries[which] = (Store.retries[which] || 0) + 1); setTimeout(() => Store.save(which, 0), Math.min(600000, 2000 * Math.pow(2, n - 1)) + Math.random() * 1000); } // waits longer after each failure, up to 10 minutes
         else if (e && e.code === 'error') ui.storageNote = 'Could not save to your account (' + (e.message || e.status) + '). Your training is safe on this device.';
       } finally {
         Store.busy[which] = false;
@@ -8131,12 +8124,13 @@ three/build/three.module.js:
     let h = sheetTop(a.stage === 'code' ? 'Enter your code' : 'Sign in', 'Account');
     if (a.err) h += '<div class="card tint-warm small">' + esc(a.err) + '</div>';
     if (a.stage === 'code') {
-      h += '<p class="muted">We emailed <b>' + esc(a.email) + '</b>. Tap the sign-in link in that email on this device, or type the code if it has one. It expires in an hour. Not there? Check your spam folder.</p><div class="field"><label for="acct-code">Code</label><input class="input num" id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Code from the email"></div>' +
+      h += '<p class="muted">We emailed a sign-in code to <b>' + esc(a.email) + '</b>. Type it below. It works once and expires in an hour. Not there? Check your spam folder.</p><div class="field"><label for="acct-code">Code</label><input class="input num" id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Code from the email"></div>' +
         '<button class="btn primary big" data-act="acct-verify"' + (a.busy ? ' disabled' : '') + '>' + (a.busy ? 'Checking…' : 'Sign in') + '</button><button class="btn ghost full" data-act="acct-back">Use a different email</button>';
     } else {
       h += '<p class="muted">Enter your email. We send a one-time code, so there is no password to remember. New here? The same step creates your account.</p><div class="field"><label for="acct-email">Email</label><input class="input" id="acct-email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" value="' + esc(a.email) + '" placeholder="you@example.com"></div>' +
+        '<label class="row small" style="gap:10px;align-items:flex-start;margin:4px 0 8px"><input type="checkbox" id="acct-consent"' + (a.consent ? ' checked' : '') + ' style="margin-top:3px;width:20px;height:20px;flex:none"><span>I agree that my training and the health details I have given (health questionnaire answers, limitations, pain notes and body weight) are stored in my account so they also show on my other devices. I can withdraw this at any time by deleting the account. <a href="../privacy/" target="_blank" rel="noopener">Privacy policy</a></span></label>' +
         '<button class="btn primary big" data-act="acct-send"' + (a.busy ? ' disabled' : '') + '>' + (a.busy ? 'Sending…' : 'Email me a code') + '</button>' +
-        '<p class="tiny faint">We store your email and your training data (sessions, body measurements, pain reports) only to sync it to you. Nobody else can read it. You can delete it all at any time here.</p>';
+        '<p class="tiny faint">Stored with Supabase (in the EU), readable only by you. Codes are emailed through Gmail.</p>';
     }
     return h;
   }
@@ -8429,7 +8423,10 @@ three/build/three.module.js:
       case 'acct-back': ui.acct.stage = 'email'; ui.acct.err = null; renderSheet(); break;
       case 'acct-send': {
         const em = (($('#acct-email') || {}).value || '').trim().toLowerCase(); const A = ui.acct; A.email = em;
+        A.consent = !!($('#acct-consent') || {}).checked;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { A.err = 'Enter a valid email address.'; renderSheet(); break; }
+        if (!A.consent) { A.err = 'Tick the box to agree to storing your training and health details in the account, or keep using Kettlewise without one.'; renderSheet(); break; }
+        S.accountConsentAt = Date.now(); Store.writeLocal(); Store.save('core', 0);
         A.busy = true; A.err = null; renderSheet();
         Cloud.sendCode(em).then(() => { A.busy = false; A.stage = 'code'; renderSheet(); }).catch((e) => { A.busy = false; A.err = e.message || 'Could not send the code.'; renderSheet(); });
         break;
@@ -8642,7 +8639,7 @@ three/build/three.module.js:
     render();
     loadClips();
     const ok = await Store.connect();
-    if (Cloud.linkErr) setTimeout(() => toast(Cloud.linkErr), 600); else if (Cloud.viaLink && ok === 'cloud') setTimeout(() => toast('Signed in. Your training now syncs to your account.'), 600);
+
     if (ok) {
       ui.storage = ok === 'cloud' ? 'cloud' : 'db';
       try {

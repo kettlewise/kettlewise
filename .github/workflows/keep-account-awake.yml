@@ -1,0 +1,24 @@
+name: Keep the account service awake
+
+# Supabase's free plan pauses a project after a week without activity, which would break sign-in and sync.
+# One tiny read a day keeps it active. It uses only the public (publishable) key and reads no one's data:
+# row-level security returns an empty list to an anonymous request.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read from the account database
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "apikey: sb_publishable_K1FW4ejWisxn7OaYXEHHLg_OJFdphHU" \
+            "https://sphinlkcklqfhlxhdbwi.supabase.co/rest/v1/kw_docs?select=name&limit=1")
+          echo "HTTP $code"
+          test "$code" = "200"

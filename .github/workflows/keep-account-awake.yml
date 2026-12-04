@@ -1,8 +1,7 @@
 name: Keep the account service awake
 
 # Supabase's free plan pauses a project after a week without activity, which would break sign-in and sync.
-# One tiny read a day keeps it active. It uses only the public (publishable) key and reads no one's data:
-# row-level security returns an empty list to an anonymous request.
+# One tiny database query a day keeps it active. It uses only the public (publishable) key and reads no one's data.
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -15,10 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Read from the account database
+      - name: Run a tiny query in the account database
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' \
-            -H "apikey: sb_publishable_K1FW4ejWisxn7OaYXEHHLg_OJFdphHU" \
-            "https://sphinlkcklqfhlxhdbwi.supabase.co/rest/v1/kw_docs?select=name&limit=1")
-          echo "HTTP $code"
-          test "$code" = "200"
+          key="sb_publishable_K1FW4ejWisxn7OaYXEHHLg_OJFdphHU"
+          base="https://sphinlkcklqfhlxhdbwi.supabase.co"
+          # kw_ping() (see docs/supabase.sql) just returns the time; it reads no one's data.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "apikey: $key" -H "Content-Type: application/json" -d '{}' "$base/rest/v1/rpc/kw_ping")
+          echo "kw_ping: HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::warning::kw_ping is missing; run docs/supabase.sql in the Supabase SQL editor. Pinging the sign-in service instead, which may not count as database activity."
+            curl -s -o /dev/null -w 'auth health: HTTP %{http_code}\n' -H "apikey: $key" "$base/auth/v1/health"
+          fi

@@ -379,7 +379,9 @@
       try {
         if (window.speechSynthesis) {
           const vs = speechSynthesis.getVoices();
-          Cues.voice = vs.find((v) => /en[-_]GB/i.test(v.lang)) || vs.find((v) => /^en/i.test(v.lang)) || null;
+          Cues.voice = window.KW_LANG === 'es'
+            ? (vs.find((v) => /es[-_]ES/i.test(v.lang)) || vs.find((v) => /^es/i.test(v.lang)) || null)
+            : (vs.find((v) => /en[-_]GB/i.test(v.lang)) || vs.find((v) => /^en/i.test(v.lang)) || null);
           const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u);
         }
       } catch (e) { /* no speech */ }
@@ -388,9 +390,9 @@
       if (!S.settings.voice || !window.speechSynthesis || !text) return;
       try {
         if (flush) speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
+        const u = new SpeechSynthesisUtterance(window.KWT ? window.KWT(text) : text);
         if (Cues.voice) u.voice = Cues.voice;
-        u.lang = Cues.voice ? Cues.voice.lang : 'en-GB'; u.rate = 1.05;
+        u.lang = Cues.voice ? Cues.voice.lang : (window.KW_LANG === 'es' ? 'es-ES' : 'en-GB'); u.rate = 1.05;
         speechSynthesis.speak(u);
       } catch (e) { /* ignore */ }
     },
@@ -409,7 +411,7 @@
       if (kg == null) return '';
       const u = units(); const v = KW.UnitFmt.fromKg(kg, u);
       const n = u === 'KG' && v % 1 !== 0 ? v.toFixed(1) : String(Math.round(v));
-      return ', ' + n + ' ' + (u === 'KG' ? 'kilos' : 'pounds');
+      return ', ' + n + ' ' + (u === 'KG' ? 'kilos' : (window.KW_LANG === 'es' ? 'libras' : 'pounds'));
     },
     segmentStart(plan, segs, index, first, quiet) {
       const seg = segs[index];
@@ -419,18 +421,19 @@
       if (quiet) return;
       const it = seg.items[0]; const ex = it ? KW.find(it.exId) : null;
       let text = '';
+      const es = window.KW_LANG === 'es', T = (x) => (window.KWT ? window.KWT(x) : x);
       if (seg.kind === 'WORK') {
-        if (seg.items.length > 1) text = 'Go. ' + seg.label + '. ' + seg.items.map((x) => (x.reps != null ? x.reps : '') + ' ' + exName(x.exId)).join(', then ');
+        if (seg.items.length > 1) text = (es ? '¡Ya! ' : 'Go. ') + T(seg.label) + '. ' + seg.items.map((x) => (x.reps != null ? x.reps : '') + ' ' + exName(x.exId)).join(es ? ', después ' : ', then ');
         else if (ex) {
-          text = ex.name + (it.reps != null ? ', ' + it.reps + ' reps' : '') + (it.perSide && it.reps != null ? ' each side' : '') + Cues.weightWords(Player.kgOf(it));
-          if (S.settings.formCues && first) text += '. ' + ex.cues[0];
+          text = ex.name + (it.reps != null ? ', ' + it.reps + (es ? ' repeticiones' : ' reps') : '') + (it.perSide && it.reps != null ? (es ? ' por lado' : ' each side') : '') + Cues.weightWords(Player.kgOf(it));
+          if (S.settings.formCues && first) text += '. ' + T(ex.cues[0]);
         }
-      } else if (seg.kind === 'CIRCUIT') text = seg.label + '. Go.';
+      } else if (seg.kind === 'CIRCUIT') text = T(seg.label) + (es ? '. ¡Ya!' : '. Go.');
       else if (seg.kind === 'REST') {
         const nx = segs.slice(index + 1).find((s) => s.kind === 'WORK' || s.kind === 'CIRCUIT');
         const nn = nx && nx.items[0] ? exName(nx.items[0].exId) : null;
-        text = 'Rest ' + seg.seconds + ' seconds' + (nn ? '. Next, ' + nn : '');
-      } else text = seg.cue || 'Get ready';
+        text = es ? 'Descanso de ' + seg.seconds + ' segundos' + (nn ? '. Después, ' + nn : '') : 'Rest ' + seg.seconds + ' seconds' + (nn ? '. Next, ' + nn : '');
+      } else text = T(seg.cue || 'Get ready');
       Cues.speak(text);
     },
   };
@@ -564,7 +567,7 @@
         if (at > from && at <= t) {
           if (mode === 'FIRST_REPS' && k >= 3) continue;
           if (window.speechSynthesis && speechSynthesis.speaking) continue;
-          Cues.speak(ev.en);
+          Cues.speak(window.KW_LANG === 'es' ? ev.es : ev.en);
         }
       }
     },
@@ -1035,7 +1038,7 @@
     const wk = KW.Guide.week(S, today());
     return '<section class="stack-s"><div class="section-title"><h2>This week</h2></div><div class="wk" role="list">' + wk.map((d) => {
       const sym = d.kind === 'DONE' ? I.check : d.kind === 'REST' ? '–' : d.kind === 'MISSED' ? '·' : '';
-      return '<div class="wk-d ' + d.kind.toLowerCase() + (d.today ? ' today' : '') + '" role="listitem" aria-label="' + DOW[d.dayOfWeek - 1] + ': ' + ({ DONE: 'done', REST: 'rest day', MISSED: 'missed', TRAIN: 'training day' }[d.kind]) + (d.today ? ', today' : '') + '"><span class="wk-n">' + DOW[d.dayOfWeek - 1].charAt(0) + '</span><span class="wk-s">' + sym + '</span></div>';
+      return '<div class="wk-d ' + d.kind.toLowerCase() + (d.today ? ' today' : '') + '" role="listitem" aria-label="' + DOW[d.dayOfWeek - 1] + ': ' + ({ DONE: 'done', REST: 'rest day', MISSED: 'missed', TRAIN: 'training day' }[d.kind]) + (d.today ? ', today' : '') + '"><span class="wk-n">' + (window.KW_LANG === 'es' ? 'LMXJVSD'.charAt(d.dayOfWeek - 1) : DOW[d.dayOfWeek - 1].charAt(0)) + '</span><span class="wk-s">' + sym + '</span></div>';
     }).join('') + '</div><span class="tiny faint">✓ done &nbsp; – rest day &nbsp; · missed</span></section>';
   }
   const SORE_NAME = { LOWER_BACK: 'Lower back', KNEES: 'Knees', SHOULDERS: 'Shoulders', WRISTS: 'Wrists', NECK: 'Neck' };
@@ -1164,7 +1167,7 @@
     let h = '<main class="page"><header class="topbar"><h1>Exercises</h1><span class="small muted num">' + list.length + ' of ' + KW.LIB.length + '</span></header>' +
       '<input class="search" id="lib-q" type="search" placeholder="Search swings, presses, get-ups…" value="' + esc(ui.libQuery) + '" autocomplete="off" aria-label="Search exercises">' +
       '<div class="hscroll" style="margin-top:-6px">' + PATTERNS.map(([v, l]) => chip('lib-pat', v, l, ui.libPattern === v)).join('') + '</div>' +
-      sw('lib-mine', 'Only what suits me', ui.libMine, 'Hides moves your bells, limitations or unlocked skills rule out');
+      sw('lib-mine', 'Only what suits me', ui.libMine, 'Hides moves your bells or limitations rule out');
     if (!list.length) h += '<div class="empty"><b>Nothing matches</b><span>Try another word or switch off the filter.</span></div>';
     h += '<div class="card"><div class="list">' + list.map((e) => '<button class="ex-row" data-act="ex" data-v="' + e.id + '"><canvas class="thumb" data-thumb="' + e.id + '" aria-hidden="true"></canvas><span class="stack-s" style="gap:1px"><span class="ex-name">' + esc(e.name) + '</span><span class="ex-dose">' + esc(e.pattern.replace('_', ' ').toLowerCase()) + ' · ' + esc(e.primary.map((m) => MUSCLE()[m]).slice(0, 2).join(', ')) + '</span></span><span class="tag num">L' + e.difficulty + '</span></button>').join('') + '</div></div></main>';
     return h;
@@ -1285,7 +1288,7 @@
     h += '<section class="stack"><div class="section-title"><h2>Your week</h2></div><div class="stack-s"><span class="label">Today screen</span>' + seg('set-today', s.todayFull == null ? 'AUTO' : s.todayFull ? 'FULL' : 'SIMPLE', [['AUTO', 'Auto'], ['SIMPLE', 'Simple'], ['FULL', 'Full']]) + '<span class="tiny faint">Auto keeps it simple for beginners and your first nine sessions.</span></div>' +
       '<div class="stack-s"><span class="label">Training days</span><div class="chips">' + DOW.map((n, i) => chip('set-day', i + 1, n, KW.Guide.trainingDays(S).includes(i + 1))).join('') + '</div><span class="tiny faint">Pick ' + p.daysPerWeek + ' days to match your plan; otherwise an even spread is used. Rest days and missed days on the week strip follow this.</span></div>' +
       '<button class="btn outline small" data-act="guide-open" style="align-self:flex-start">Open the first-day guide</button></section>';
-    h += '<section class="stack"><div class="section-title"><h2>Skills you\'ve learned</h2></div><p class="small muted">Ballistic and overhead lifts only appear once their skill is on. Your experience already unlocks some; switch on the rest when you can do 10 clean reps without thinking about it.</p><div class="card" style="padding-block:4px">' +
+    h += '<section class="stack"><div class="section-title"><h2>Skills you\'ve learned</h2></div><p class="small muted">Switch on the lifts you have learned. A lift that is off can still come up, but the first time it does, Kettlewise flags it before you start and offers a swap. Switch one on when you can do 10 clean reps without thinking about it.</p><div class="card" style="padding-block:4px">' +
       SKILLS.map(([k, l, d]) => { const isAuto = auto.includes(k); return '<button class="switch" role="switch" aria-checked="' + learned.includes(k) + '" data-act="skill" data-v="' + k + '"' + (isAuto ? ' disabled' : '') + '><span class="grow"><b style="font-weight:650">' + esc(l) + '</b><br><span class="small muted">' + esc(isAuto ? 'Unlocked by your experience. ' + d : d) + '</span></span><span class="knob"></span></button>'; }).join('') + '</div></section>';
     if (ui.storage !== 'db') h += '<section class="stack"><div class="section-title"><h2>Account</h2></div>' + (ui.storage === 'cloud' && Cloud.sess ? '<p class="small muted">Signed in as <b>' + esc(Cloud.sess.user.email) + '</b>. Your sessions and progress sync across your devices.</p>' : '<p class="small muted">Optional. Sign in with your email to keep your sessions and progress in your own account and open them on any phone. No password: we email you a code.</p>') + '<button class="btn outline small" data-act="acct-open" style="align-self:flex-start">' + (ui.storage === 'cloud' ? 'Manage account' : 'Sign in or create account') + '</button></section>';
     h += '<section class="stack"><div class="section-title"><h2>Your data</h2></div><p class="small muted">' + (s.lastBackupDay >= 0 ? 'Last backup: ' + (today() - s.lastBackupDay) + ' days ago. ' : 'No backup saved yet. ') + (ui.storage === 'db' ? 'Saved to your Claude account, private to you, and available on any device where you open this app signed in.' : ui.storage === 'cloud' ? 'Saved on this device and to your Kettlewise account.' : 'Saved on this device only. Export a backup now and then to keep it safe or move it to another phone.') + '</p>' +

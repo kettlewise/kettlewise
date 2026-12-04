@@ -66,7 +66,7 @@
     this.frameCount = o.n;
     this.keys = o.keys.map((k) => ({ phase: k[0], caption: k[1] }));
     this.trace = o.trace;
-    this.rhythm = (o.rhythm || []).map((r) => ({ phase: r[0], en: r[1] }));
+    this.rhythm = (o.rhythm || []).map((r) => ({ phase: r[0], en: r[1], es: r[2] || r[1] }));
     this.angles = o.angles || [];
     this.propRoles = o.props || [];
     this.bounds = o.bounds;

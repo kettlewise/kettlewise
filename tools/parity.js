@@ -4,14 +4,10 @@
 // Exit code 1 and a list of differences when they drift apart.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const casesFile = process.argv[2];
-const html = fs.readFileSync(process.argv[3] || path.join(__dirname, '..', 'app', 'index.html'), 'utf8');
 const ctx = { console, Math, JSON, Date, setTimeout, clearTimeout };
 ctx.window = ctx; ctx.globalThis = ctx; vm.createContext(ctx);
-for (const m of html.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)) {
-  const src = m[1];
-  if (/window\.KW_DATA\s*=|Kettlewise training engine/.test(src.slice(0, 600))) vm.runInContext(src, ctx);
-}
-for (const f of ['data.js']) { const p = path.join(path.dirname(process.argv[3] || path.join(__dirname, '..', 'app', 'index.html')), f); if (!ctx.KW_DATA && fs.existsSync(p)) vm.runInContext(fs.readFileSync(p, 'utf8'), ctx); }
+const appDir = path.dirname(process.argv[3] || path.join(__dirname, '..', 'app', 'index.html'));
+for (const f of ['kw-data.js', 'kw-engine.js']) vm.runInContext(fs.readFileSync(path.join(appDir, f), 'utf8'), ctx);
 const KW = ctx.KW; if (!KW) { console.error('engine not found'); process.exit(2); }
 KW.init(ctx.KW_DATA);
 

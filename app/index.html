@@ -433,7 +433,11 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
   };
 
   // ------------------------------------------------------------------ Safety
-  const GATED = ['SWING', 'CLEAN', 'SNATCH', 'GETUP'];
+  // Skills never block an exercise (same as the Android app since 1.14.2). Instead: technical lifts ask, the first time,
+  // whether they have been learned, and newcomers' swing sets stop at 10 reps for their first six swing sessions.
+  const TECHNICAL = ['SNATCH', 'CLEAN', 'GETUP'];
+  const EARLY_SWING_REPS = 10, EARLY_SWING_SESSIONS = 6;
+  const EARLY_SWING_NOTE = 'Your first weeks of swings: sets stop at 10 reps, and in timed blocks stop when the hips stop snapping and rest out the time.';
   const GRIND = ['HEAVY_HINGE', 'SQUAT', 'LUNGE', 'PRESS', 'HEAVY_PRESS', 'ROW', 'CARRY', 'RACK_CARRY'];
   const Safety = {
     levelCap(p, done) {
@@ -457,9 +461,13 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
       if (has(lim, 'WRISTS') && ['pushup', 'renegade_row', 'plank_pull_through', 'inchworm'].includes(ex.id)) return false;
       if (has(lim, 'HIGH_BP') && (ex.loadClass === 'CARRY' || ex.loadClass === 'OVERHEAD_CARRY')) return false;
       if (Profile.lowRiskOnly(p) && (ex.ballistic || ex.overhead || ex.difficulty > 2 || ex.loadClass === 'HEAVY_HINGE')) return false;
-      if (ex.skill != null && GATED.includes(ex.skill) && !has(learned, ex.skill)) return false;
       return true;
     },
+    earlySwing(state) {
+      const e = state.profile.experience; if (e !== 'NEW' && e !== 'MONTHS') return false;
+      return state.sessions.filter((s) => (s.results || []).some((r) => !r.skipped && (find(r.exId) || {}).skill === 'SWING')).length < EARLY_SWING_SESSIONS;
+    },
+    TECHNICAL, EARLY_SWING_REPS, EARLY_SWING_NOTE,
     equipmentOk(ex, eq) {
       const nb = needsBells(ex);
       if (nb === 2 && Equip.loads(eq, 2).length === 0) return false;
@@ -1380,6 +1388,7 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
       if (deload) r = roundToInt(r * 0.7);
       if (fmt === 'EMOM') r = Math.min(r, Math.max(2, trunc(32.0 / ex.repSeconds)));
       else if (fmt === 'COMPLEX') r = Math.min(r, 6);
+      if (ex.skill === 'SWING' && Safety.earlySwing(state)) r = Math.min(r, EARLY_SWING_REPS);
       return coerce(r, 1, 30);
     },
     item(ex, reps, seconds, kg, note = null) {
@@ -1708,7 +1717,6 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
           if (byId[f.id]) why = taken.has(f.id) ? 'is already in this session' : null;
           else if (!Safety.equipmentOk(f, state.equipment)) why = 'needs equipment you don\'t have';
           else if (!Safety.allowed(f, p, ALL_SKILLS)) why = 'doesn\'t suit the limitations you set';
-          else if (!Safety.allowed(f, p, learned)) why = 'unlocks when you pass its skill check';
           else if (f.difficulty > Safety.capFor(f, p, state.sessions.length)) why = 'is above your current level';
           else why = 'doesn\'t fit your bells';
           if (why != null) swapNotes.set(ex.id, 'Swapped in: ' + f.name + ' ' + why + '.');
@@ -1764,6 +1772,7 @@ details > summary::after { content: " ▾"; color: var(--fg-3); } details[open] 
       blocks.push(Gen.cooldown(state, coolSec, focus, rng, custom ? (custom.cool || []) : []));
 
       const ids = distinct([].concat(...blocks.filter((b) => b.format !== 'WARMUP' && b.format !== 'COOLDOWN').map(blockExIds)));
+      if (Safety.earlySwing(state)) for (const id of ids) if ((find(id) || {}).skill === 'SWING' && !reasons.has(id)) reasons.set(id, EARLY_SWING_NOTE);
       const focusName = focus === 'LOWER' ? 'Lower Body' : focus === 'UPPER_CORE' ? 'Upper & Core' : focus === 'CONDITIONING' ? 'Conditioning' : 'Full Body';
       const preset = D.presets.find((x) => x.id === opt.presetId);
       const title = (custom && custom.name) || (preset && preset.name) || (day && day.name) || (focusName + ' ' + FORMAT_NAME[shape[0]]);
@@ -7717,6 +7726,9 @@ three/build/three.module.js:
       }
       h += '</div></div>';
     }
+    // First time with a technical lift (snatch, clean, get-up) that hasn't been learned: say so plainly and offer a way out.
+    const tech = KW.mainIds(plan).map((id) => KW.find(id)).filter((ex) => ex && ex.skill && KW.Safety.TECHNICAL.includes(ex.skill) && !S.learned.includes(ex.skill) && !S.seen.includes(ex.id));
+    for (const ex of tech) h += '<div class="card tint-warm stack-s"><p class="small"><b>' + esc(ex.name) + '</b> is a technical lift. If you have not learned it yet, learn it with a light bell first: read the steps (tap the move), or have a coach watch. Until then, swap it.</p><div class="row wrap"><button class="btn small outline" data-act="tech-known" data-v="' + ex.skill + '">I have learned it</button><button class="btn small outline" data-act="swap-open" data-v="' + ex.id + '">Swap it for now</button></div></div>';
     h += '<button class="btn big primary" data-act="start">' + I.play + 'Start session</button></section>';
     return h;
   }
@@ -8410,6 +8422,7 @@ three/build/three.module.js:
     switch (a) {
       case 'tab': ui.tab = v; ui.sheet = null; render(); window.scrollTo(0, 0); break;
       case 'start': Actions.startSession(); break;
+      case 'tech-known': if (!S.learned.includes(v)) S.learned = S.learned.concat([v]); Store.saveAll(); render(); break;
       case 'resume': Actions.resumeSession(); break;
       case 'drop-active': confirmDialog('End the paused session?', 'You can still rate and save what you did.', 'End and rate', () => { Player.restore(S.active); Player.finishNow(); Actions.toSummary(); }); break;
       case 'another': generate({ minutes: S.profile.preferredMinutes }); render(); break;

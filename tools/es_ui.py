@@ -765,3 +765,7 @@ ES.update({
 "No backup saved yet.": "Aún no hay ninguna copia guardada.",
 "Recovery is where the strength is built.": "La fuerza se construye en la recuperación.",
 })
+
+ES.update({
+"Lunge Chop": "Lunge Chop", "Rotational Thruster": "Rotational Thruster", "Kneeling Curl Over the Shoulder": "Kneeling Curl Over the Shoulder", "Kettlebell Punch": "Kettlebell Punch",
+})

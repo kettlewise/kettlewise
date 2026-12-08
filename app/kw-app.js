@@ -639,7 +639,8 @@
         const comp = r.skipped ? 0 : r.completion >= KW.f32(0.95) ? 1 : r.completion >= KW.f32(0.7) ? 0.85 : 0.5;
         fb[r.exId] = { rpe: u.rpe[r.exId] != null ? u.rpe[r.exId] : r.tooHard ? 9 : 7, completion: comp };
       }
-      ui.summary = { plan: u.plan, sum, prs, elapsedSec: Math.round(u.elapsedMs / 1000), startedAt: u.startedAt, completed: KW.segmentsOf(u.plan).every((s, i) => u.segDone[i] >= 0.999 || u.plan.blocks.some((b) => b.format === 'COOLDOWN' && b.segments.includes(s))), fb, sessionRpe: 7 };
+      const workSec = KW.segmentsOf(u.plan).reduce((a, sg, i) => a + sg.seconds * (u.segDone[i] || 0), 0);
+      ui.summary = { workSec, plan: u.plan, sum, prs, elapsedSec: Math.round(u.elapsedMs / 1000), startedAt: u.startedAt, completed: KW.segmentsOf(u.plan).every((s, i) => u.segDone[i] >= 0.999 || u.plan.blocks.some((b) => b.format === 'COOLDOWN' && b.segments.includes(s))), fb, sessionRpe: 7 };
       ui.player = null;
       S.active = null; Store.save('live', 0);
       render(); window.scrollTo(0, 0);
@@ -662,7 +663,7 @@
       const volume = results.reduce((a, r) => a + (r.kg || 0) * r.doneReps * (KW.isDouble(KW.get(r.exId)) ? 2 : 1), 0);
       const log = {
         id: 's-' + Date.now(), startedAt: data.startedAt, epochDay: t, title: data.plan.title, plannedSeconds: KW.planTotal(data.plan), elapsedSeconds: data.elapsedSec,
-        completed: data.completed || results.every((r) => r.completion >= KW.f32(0.75)), calories: data.sum.calories, volumeKg: volume, results, sessionRpe: data.sessionRpe,
+        completed: data.completed || results.every((r) => r.completion >= KW.f32(0.75)), calories: summaryEnergy(data).kcal, volumeKg: volume, results, sessionRpe: data.sessionRpe,
         avgHr: null, maxHr: null, formats: data.plan.blocks.map((b) => b.format), deload: data.plan.deload, prs: data.prs, programId: data.plan.programId, focus: data.plan.focus,
         programDay: data.plan.programDay, customId: data.plan.customId,
       };
@@ -1298,13 +1299,30 @@
     return h;
   }
 
+  // ------------------------------------------------------------------ Energy (mirrors Energy.kt; the web has no heart rate)
+  const Energy = {
+    resting(p) { // Harris-Benedict, kcal/day
+      const m = 66.4730 + 13.7516 * p.weightKg + 5.0033 * p.heightCm - 6.7550 * p.age;
+      const f = 655.0955 + 9.5634 * p.weightKg + 1.8496 * p.heightCm - 4.6756 * p.age;
+      return p.sex === 'MALE' ? m : p.sex === 'FEMALE' ? f : (m + f) / 2;
+    },
+    estimate(p, modelKcal, workSec, elapsedSec, sessionRpe) {
+      const effort = sessionRpe != null ? Math.min(1.12, Math.max(0.88, 1 + 0.04 * (sessionRpe - 7))) : 1;
+      const kcal = modelKcal * effort + 1.5 * p.weightKg * Math.max(0, elapsedSec - workSec) / 3600;
+      const r10 = (x) => Math.max(0, Math.round(x / 10) * 10);
+      return { kcal: Math.round(kcal), low: r10(kcal * 0.75), high: r10(kcal * 1.25), active: Math.max(0, Math.round(kcal - this.resting(p) / 1440 * elapsedSec / 60)) };
+    },
+  };
+  const summaryEnergy = (d) => Energy.estimate(S.profile, d.sum.calories, d.workSec || 0, d.elapsedSec, d.sessionRpe);
+
   // ------------------------------------------------------------------ Summary
   function viewSummary() {
     const d = ui.summary;
     const lvls = KW.Effort.levels;
     let h = '<main class="page bare"><header class="stack-s" style="padding-top:10px"><span class="brand">' + I.bell + 'KETTLEWISE</span><h1 style="font-size:32px;font-weight:900;letter-spacing:-0.03em">Session complete</h1><p class="muted">' + esc(d.plan.title) + '</p></header>' +
       '<div class="stats"><div class="stat"><div class="v num">' + fmtTime(d.elapsedSec) + '</div><div class="l">Time</div></div><div class="stat"><div class="v num">' + d.sum.results.reduce((a, r) => a + r.doneReps, 0) + '</div><div class="l">Reps</div></div><div class="stat"><div class="v num">' + W(d.sum.volumeKg) + '</div><div class="l">Volume</div></div></div>' +
-      '<p class="tiny faint">Estimated energy: about ' + Math.round(d.sum.calories / 10) * 10 + ' kcal, give or take a quarter. It comes from the type and length of each block and your body weight, not from a measurement.</p>';
+      (() => { const e = summaryEnergy(d); return '<section class="card stack-s"><span class="label">Calories burned</span><div style="font-size:30px;font-weight:900" class="num">≈ ' + Math.round(e.kcal / 10) * 10 + ' kcal</div>' +
+        '<span class="small">Most likely between ' + e.low + ' and ' + e.high + ' kcal</span><span class="tiny faint">From the work you actually did, any pauses, your age, sex, height and weight, and the effort you rate below.</span></section>'; })();
     if (d.prs.length) h += '<section class="card tint-warm stack-s"><span class="eyebrow">Personal records</span>' + d.prs.map((p) => '<b>' + esc(p) + '</b>').join('') + '</section>';
     h += '<section class="stack-s"><div class="section-title"><h2>Rate each exercise</h2></div><p class="small muted">This is how your weights adapt. Be honest.</p></section>';
     for (const r of d.sum.results) {

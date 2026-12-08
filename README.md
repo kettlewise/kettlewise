@@ -1,6 +1,1 @@
-# Kettlewise
-
-Public pages for the Kettlewise app, served with GitHub Pages.
-
-- Privacy policy: https://kettlewise.github.io/kettlewise/privacy/
-- Web app (iPhone and any browser): https://kettlewise.github.io/kettlewise/app/
+Kettlewise has moved to https://kettlewiseapp.github.io/ (source: github.com/kettlewiseapp/kettlewiseapp.github.io). This repository only forwards old links.

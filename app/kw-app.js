@@ -2068,8 +2068,28 @@
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!ui.player) render(); });
 
   // ================================================================== boot
+  // Training saved in the browser at the old address (kettlewiseapp.github.io) arrives here once, in the
+  // address fragment (never sent to any server). It is only taken when this device has nothing saved yet, and only
+  // Kettlewise keys other than sign-in tokens are accepted.
+  async function importMoved() {
+    const h = location.hash;
+    if (!h.startsWith('#kwimport=')) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      if (localStorage.getItem(Store.LS)) return;
+      const b64 = h.slice(10).replace(/-/g, '+').replace(/_/g, '/');
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      const data = JSON.parse(text);
+      for (const [k, v] of Object.entries(data)) {
+        if (typeof v === 'string' && /^kettlewise\.[a-z.0-9]+$/.test(k) && k !== Cloud.K) localStorage.setItem(k, v);
+      }
+    } catch (e) { /* nothing usable: start fresh */ }
+  }
+
   async function boot() {
     KW.init(window.KW_DATA);
+    await importMoved();
     const local = Store.readLocal();
     if (local) S = normalize(local);
     ui.loading = !local;
